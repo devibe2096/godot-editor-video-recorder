@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="100%" height="100%">
+  <!-- 外枠リング (赤) -->
+  <circle cx="12" cy="12" r="9" fill="none" stroke="#FF3B30" stroke-width="2" />
+  <!-- 停止四角 (赤・丸角) -->
+  <rect x="8" y="8" width="8" height="8" rx="2" fill="#FF3B30" />
+</svg>

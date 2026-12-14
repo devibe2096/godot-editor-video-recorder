@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="100%" height="100%">
+  <!-- 外枠リング (オレンジ) -->
+  <circle cx="12" cy="12" r="9" fill="none" stroke="#FF9500" stroke-width="2" />
+  <!-- 開始矢印 (オレンジ・丸角) -->
+  <path d="M10 8.5v7c0 .55.6.9 1.05.62l5.5-3.5c.45-.28.45-.96 0-1.24l-5.5-3.5c-.45-.28-1.05.07-1.05.62z" fill="#FF9500" stroke="#FF9500" stroke-width="1.2" stroke-linejoin="round" />
+</svg>
