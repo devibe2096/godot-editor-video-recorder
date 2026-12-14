@@ -3,4 +3,5 @@
 [ext_resource type="Script" path="res://demo/demo_spin.gd" id="1"]
 
 [node name="DemoSpin" type="Node2D"]
+position = Vector2(576, 324)
 script = ExtResource("1")
