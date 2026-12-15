@@ -14,6 +14,9 @@ const PREVIEW_STEP_REPEAT_DELAY := 0.35
 const PREVIEW_STEP_REPEAT_INTERVAL := 0.06
 const RECORDING_BLINK_INTERVAL := 0.4
 const FILESYSTEM_ACTIVATION_DEBOUNCE_MSEC := 1500
+const FRAME_FILE_PATTERN := "frame_%08d.png"
+const STOP_BUTTON_IDLE_TOOLTIP := "録画停止（録画中のみ使用可能）"
+const SETTINGS_LABEL_WIDTH := 180
 const START_ICON := preload("res://addons/editor_video_recorder/icons/start-ring.svg")
 const STOP_ICON := preload("res://addons/editor_video_recorder/icons/stop-ring.svg")
 
@@ -108,7 +111,7 @@ func _process(delta: float) -> void:
 		_stop_with_error("録画対象が見つからなくなったため停止しました。")
 		return
 	image = _prepare_output_image(image)
-	var source_path := capture_dir.path_join("frame_%08d.png" % frame_index)
+	var source_path := capture_dir.path_join(FRAME_FILE_PATTERN % frame_index)
 	var error := image.save_png(source_path)
 	if error != OK:
 		_stop_with_error("フレームを書き込めません: %s" % error_string(error))
@@ -117,7 +120,7 @@ func _process(delta: float) -> void:
 	# PNG保存が指定FPSに追いつかなかった区間は同じ画像で補完する。
 	# これによりFFmpegへ渡すフレーム数が実時間と一致し、高FPSでも早送りにならない。
 	while frame_index < target_frame_count:
-		var duplicate_path := capture_dir.path_join("frame_%08d.png" % frame_index)
+		var duplicate_path := capture_dir.path_join(FRAME_FILE_PATTERN % frame_index)
 		error = DirAccess.copy_absolute(source_path, duplicate_path)
 		if error != OK:
 			_stop_with_error("補完フレームを書き込めません: %s" % error_string(error))
@@ -151,19 +154,9 @@ func _prepare_output_image(image: Image) -> Image:
 
 
 func _build_toolbar_buttons() -> void:
-	record_button = Button.new()
-	record_button.name = "EditorVideoRecordToolbarButton"
-	record_button.flat = true
-	record_button.focus_mode = Control.FOCUS_NONE
-	record_button.tooltip_text = "動画の録画を開始"
-	stop_button = Button.new()
-	stop_button.name = "EditorVideoStopToolbarButton"
-	stop_button.flat = true
-	stop_button.focus_mode = Control.FOCUS_NONE
-	stop_button.tooltip_text = "録画停止（録画中のみ使用可能）"
+	record_button = _create_toolbar_button("EditorVideoRecordToolbarButton", "動画の録画を開始", START_ICON)
+	stop_button = _create_toolbar_button("EditorVideoStopToolbarButton", STOP_BUTTON_IDLE_TOOLTIP, STOP_ICON)
 	stop_button.disabled = true
-	record_button.icon = START_ICON
-	stop_button.icon = STOP_ICON
 	record_button.pressed.connect(_start_recording)
 	stop_button.pressed.connect(_finish_recording.bind(true))
 	if plugin_ref.has_method("add_feature_settings_context_menu"):
@@ -171,6 +164,16 @@ func _build_toolbar_buttons() -> void:
 	plugin_ref.add_control_to_container(EditorPlugin.CONTAINER_TOOLBAR, record_button)
 	plugin_ref.add_control_to_container(EditorPlugin.CONTAINER_TOOLBAR, stop_button)
 	call_deferred("_place_toolbar_buttons")
+
+
+func _create_toolbar_button(node_name: String, tooltip: String, icon: Texture2D) -> Button:
+	var button := Button.new()
+	button.name = node_name
+	button.flat = true
+	button.focus_mode = Control.FOCUS_NONE
+	button.tooltip_text = tooltip
+	button.icon = icon
+	return button
 
 
 func _place_toolbar_buttons() -> void:
@@ -196,7 +199,6 @@ func _start_recording() -> void:
 		_show_result("録画対象がありません。実行中は埋め込みゲームを使用してください。", true)
 		return
 	capture_size = first_image.get_size()
-	var settings := EditorInterface.get_editor_settings()
 	var storage := _get_absolute_storage_path()
 	if DirAccess.make_dir_recursive_absolute(storage) != OK:
 		_show_result("保存先を作成できません: %s" % storage, true)
@@ -220,7 +222,7 @@ func _start_recording() -> void:
 	record_button.disabled = true
 	stop_button.disabled = false
 	set_process(true)
-	_show_result("録画を開始しました。停止ボタンで%sへ保存します。" % _get_output_format().to_upper(), false)
+	_show_result("録画を開始しました。停止ボタンで%sへ保存します。" % output_format.to_upper(), false)
 
 
 func _finish_recording(encode: bool) -> void:
@@ -230,14 +232,12 @@ func _finish_recording(encode: bool) -> void:
 		record_button.disabled = encode
 	if is_instance_valid(stop_button):
 		stop_button.disabled = true
-		stop_button.tooltip_text = "録画停止（録画中のみ使用可能）"
+		stop_button.tooltip_text = STOP_BUTTON_IDLE_TOOLTIP
 	if not encode or frame_index == 0:
 		set_process(false)
 		_cleanup_frames()
 		return
-	var ffmpeg := str(EditorInterface.get_editor_settings().get_setting(FFMPEG_SETTING)).strip_edges()
-	if ffmpeg.is_empty():
-		ffmpeg = "ffmpeg"
+	var ffmpeg := _get_ffmpeg_path()
 	var native_width := capture_size.x & ~1
 	var native_height := capture_size.y & ~1
 	var video_filter := "scale=%d:%d" % [native_width, native_height]
@@ -278,7 +278,7 @@ func _run_encode_job(job: Dictionary) -> Dictionary:
 
 func _encode_mp4_job(job: Dictionary, command_output: Array) -> int:
 	var args := PackedStringArray([
-		"-y", "-reinit_filter", "0", "-framerate", str(job.fps), "-i", str(job.capture_dir).path_join("frame_%08d.png"),
+		"-y", "-reinit_filter", "0", "-framerate", str(job.fps), "-i", str(job.capture_dir).path_join(FRAME_FILE_PATTERN),
 		"-vf", str(job.video_filter), "-c:v", "libx264", "-preset", "medium", "-crf", "16",
 		"-pix_fmt", "yuv420p", str(job.output_path),
 	])
@@ -287,7 +287,7 @@ func _encode_mp4_job(job: Dictionary, command_output: Array) -> int:
 
 func _encode_gif_job(job: Dictionary, command_output: Array) -> int:
 	var palette_path := str(job.capture_dir).path_join("palette.png")
-	var input_pattern := str(job.capture_dir).path_join("frame_%08d.png")
+	var input_pattern := str(job.capture_dir).path_join(FRAME_FILE_PATTERN)
 	var palette_args := PackedStringArray([
 		"-y", "-reinit_filter", "0", "-framerate", str(job.fps), "-i", input_pattern,
 		"-vf", str(job.video_filter) + ",palettegen=stats_mode=diff", "-frames:v", "1", "-update", "1", palette_path,
@@ -413,9 +413,7 @@ func _try_open_recording_path(path: String) -> void:
 		# FileSystemは1回のダブルクリックで複数の内部item_activatedを
 		# 発火する場合がある。すでに変換・展開中なら重複要求として無視する。
 		return
-	var ffmpeg := str(EditorInterface.get_editor_settings().get_setting(FFMPEG_SETTING)).strip_edges()
-	if ffmpeg.is_empty():
-		ffmpeg = "ffmpeg"
+	var ffmpeg := _get_ffmpeg_path()
 	var directory := OS.get_user_data_dir().path_join("editor_recording_preview_%d" % Time.get_ticks_msec())
 	if DirAccess.make_dir_recursive_absolute(directory) != OK:
 		_show_result("録画プレビュー用フォルダーを作成できません。", true)
@@ -444,7 +442,7 @@ func _run_media_preview_extract_job(job: Dictionary) -> Dictionary:
 	var command_output: Array = []
 	var args := PackedStringArray([
 		"-y", "-i", str(job.source_path), "-vsync", "0", "-start_number", "0",
-		str(job.preview_dir).path_join("frame_%08d.png"),
+		str(job.preview_dir).path_join(FRAME_FILE_PATTERN),
 	])
 	var exit_code := OS.execute(str(job.ffmpeg), args, command_output, true, false)
 	return {"kind": "media_preview", "exit_code": exit_code, "output": command_output, "job": job}
@@ -570,7 +568,7 @@ func _show_preview_frame(index: int) -> void:
 	if preview_frame_count <= 0 or not is_instance_valid(preview_texture):
 		return
 	preview_frame_index = clampi(index, 0, preview_frame_count - 1)
-	var image := Image.load_from_file(preview_dir.path_join("frame_%08d.png" % preview_frame_index))
+	var image := Image.load_from_file(preview_dir.path_join(FRAME_FILE_PATTERN % preview_frame_index))
 	if image == null or image.is_empty():
 		return
 	preview_texture.texture = ImageTexture.create_from_image(image)
@@ -834,6 +832,11 @@ func _normalize_fps(value: int) -> int:
 	return closest
 
 
+func _get_ffmpeg_path() -> String:
+	var ffmpeg := str(EditorInterface.get_editor_settings().get_setting(FFMPEG_SETTING)).strip_edges()
+	return "ffmpeg" if ffmpeg.is_empty() else ffmpeg
+
+
 func _get_output_width() -> int:
 	var width := int(EditorInterface.get_editor_settings().get_setting(WIDTH_SETTING))
 	return 0 if width <= 0 else clampi(width, 320, 7680) & ~1
@@ -901,13 +904,18 @@ func _build_settings_window() -> void:
 	height_spin = _add_number_row(content, "出力高さ（0=撮影元）:", 0, 4320, 2)
 
 
-func _add_text_row(parent: VBoxContainer, label_text: String) -> LineEdit:
+func _add_labeled_row(parent: VBoxContainer, label_text: String) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	parent.add_child(row)
 	var label := Label.new()
 	label.text = label_text
-	label.custom_minimum_size.x = 180
+	label.custom_minimum_size.x = SETTINGS_LABEL_WIDTH
 	row.add_child(label)
+	return row
+
+
+func _add_text_row(parent: VBoxContainer, label_text: String) -> LineEdit:
+	var row := _add_labeled_row(parent, label_text)
 	var edit := LineEdit.new()
 	edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(edit)
@@ -915,12 +923,7 @@ func _add_text_row(parent: VBoxContainer, label_text: String) -> LineEdit:
 
 
 func _add_number_row(parent: VBoxContainer, label_text: String, minimum: float, maximum: float, step: float) -> SpinBox:
-	var row := HBoxContainer.new()
-	parent.add_child(row)
-	var label := Label.new()
-	label.text = label_text
-	label.custom_minimum_size.x = 180
-	row.add_child(label)
+	var row := _add_labeled_row(parent, label_text)
 	var spin := SpinBox.new()
 	spin.min_value = minimum
 	spin.max_value = maximum
@@ -930,12 +933,7 @@ func _add_number_row(parent: VBoxContainer, label_text: String, minimum: float, 
 
 
 func _add_format_row(parent: VBoxContainer) -> OptionButton:
-	var row := HBoxContainer.new()
-	parent.add_child(row)
-	var label := Label.new()
-	label.text = "出力形式:"
-	label.custom_minimum_size.x = 180
-	row.add_child(label)
+	var row := _add_labeled_row(parent, "出力形式:")
 	var option := OptionButton.new()
 	option.add_item("GIF（フレーム確認向け）", 0)
 	option.add_item("MP4（動画向け）", 1)
@@ -944,12 +942,7 @@ func _add_format_row(parent: VBoxContainer) -> OptionButton:
 
 
 func _add_fps_row(parent: VBoxContainer) -> OptionButton:
-	var row := HBoxContainer.new()
-	parent.add_child(row)
-	var label := Label.new()
-	label.text = "FPS:"
-	label.custom_minimum_size.x = 180
-	row.add_child(label)
+	var row := _add_labeled_row(parent, "FPS:")
 	var option := OptionButton.new()
 	for fps: int in FPS_OPTIONS:
 		option.add_item("%d FPS" % fps, fps)
