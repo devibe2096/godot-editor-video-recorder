@@ -409,6 +409,9 @@ func _is_recording_resource_path(path: String) -> bool:
 func _try_open_recording_path(path: String) -> void:
 	if not _is_recording_resource_path(path):
 		return
+	if recording:
+		# 録画中に展開を始めると、完了時の set_process(false) で録画が止まってしまう。
+		return
 	if encoding:
 		# FileSystemは1回のダブルクリックで複数の内部item_activatedを
 		# 発火する場合がある。すでに変換・展開中なら重複要求として無視する。
@@ -679,6 +682,7 @@ func _stop_with_error(message: String) -> void:
 	set_process(false)
 	record_button.disabled = false
 	stop_button.disabled = true
+	_cleanup_frames()
 	_show_result(message, true)
 
 
